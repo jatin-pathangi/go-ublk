@@ -512,7 +512,7 @@ func startRoutedEngine(t *testing.T, k *fakeKernel, auto bool, h ZeroCopyHandler
 	e := newEngine(engineConfig{
 		handler:  h,
 		capacity: testCapacity, logicalBlockSize: 512,
-		tagLo: 0, tagHi: k.depth, charFd: 99,
+		tagLo: 0, tagHi: k.depth, charFd: k.ufile, userCopy: k.ufile >= 0,
 		desc: unsafe.Pointer(&k.desc[0]), descStride: 24,
 		bufSize:      testBufSize,
 		zeroCopy:     &zeroCopyConfig{fd: 77, base: base, auto: auto},
@@ -795,5 +795,49 @@ func TestZeroCopyShortExtent(t *testing.T) {
 	k.inject(0, fkReq{op: uapi.UBLK_IO_OP_READ, nr: 16, id: 1})
 	if got := k.waitCommits(1, 5*time.Second)[0].result; got != -int32(syscall.EIO) {
 		t.Errorf("short extent committed %d", got)
+	}
+}
+
+type selectiveCopy struct{ extentHandler }
+
+func (*selectiveCopy) UseUserCopy(op Op, off, length int64) bool { return off == 0 }
+
+func TestZeroCopySelectiveRoundTrip(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	k := newFakeKernel(t, 1, testBufSize)
+	k.ufile = int(f.Fd())
+	data := bytes.Repeat([]byte{0x57}, 4096)
+	if _, err := f.WriteAt(data, userCopyPos(0, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	h := new(selectiveCopy)
+	h.Handler = HandlerFunc(func(r *Request) {
+		if r.Op == OpWrite && !bytes.Equal(r.Data, data) {
+			t.Error("write payload mismatch")
+		}
+		if r.Op == OpRead {
+			copy(r.Data, bytes.Repeat([]byte{42}, 4096))
+		}
+		r.Complete(nil)
+	})
+	startRoutedEngine(t, k, true, h)
+	k.inject(0, fkReq{op: uapi.UBLK_IO_OP_WRITE, nr: 8, id: 1})
+	k.inject(0, fkReq{op: uapi.UBLK_IO_OP_READ, nr: 8, id: 2})
+	k.inject(0, fkReq{op: uapi.UBLK_IO_OP_READ, sector: 8, nr: 8, id: 3})
+	for _, c := range k.waitCommits(3, 5*time.Second) {
+		if c.result != 4096 {
+			t.Errorf("request %d: result %d", c.id, c.result)
+		}
+	}
+	got := make([]byte, 4096)
+	if _, err := f.ReadAt(got, userCopyPos(0, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, bytes.Repeat([]byte{42}, 4096)) {
+		t.Error("read payload mismatch")
 	}
 }

@@ -67,6 +67,11 @@ const (
 	FlagSharedMemory      RequestFlags = 1 << 19 // UBLK_IO_F_SHMEM_ZC
 )
 
+type SelectiveCopyHandler interface {
+	ZeroCopyHandler
+	UseUserCopy(op Op, offset, length int64) bool
+}
+
 type ZeroCopyHandler interface {
 	Handler
 	ResolveExtent(op Op, offset, remaining int64) (fd int, length int64, err error)

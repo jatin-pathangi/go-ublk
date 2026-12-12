@@ -325,8 +325,11 @@ func validateParams(params *DeviceParams) error {
 		if routed && (params.HandlerDiscard || params.HandlerWriteZeroes) {
 			return fmt.Errorf("ZeroCopyHandler does not support discard or write-zeroes")
 		}
-		if params.EnableUserCopy || params.NeedGetData || params.EnableUnprivileged {
-			return fmt.Errorf("EnableZeroCopy cannot be combined with EnableUserCopy, NeedGetData or EnableUnprivileged")
+		if _, ok := params.Handler.(SelectiveCopyHandler); params.EnableUserCopy && !ok {
+			return fmt.Errorf("EnableZeroCopy with EnableUserCopy requires a SelectiveCopyHandler")
+		}
+		if params.NeedGetData || params.EnableUnprivileged {
+			return fmt.Errorf("EnableZeroCopy cannot be combined with NeedGetData or EnableUnprivileged")
 		}
 		if ok {
 			fd, base := zc.ZeroCopyFile()

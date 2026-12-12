@@ -788,6 +788,13 @@ func (e *engine) dispatch(i int) {
 func (e *engine) dispatchValidated(i int, r *Request, d uapi.UblksrvIODesc, inline bool) {
 	tag := i + e.cfg.tagLo
 	if e.cfg.zeroCopy != nil {
+		if e.cfg.userCopy && (r.Op == OpRead || r.Op == OpWrite) {
+			if h, ok := e.cfg.handler.(SelectiveCopyHandler); ok && h.UseUserCopy(r.Op, r.Offset, r.Length) {
+				r.state.Store(reqAsync)
+				go e.call(r)
+				return
+			}
+		}
 		e.dispatchZeroCopy(i, r)
 		return
 	}
@@ -859,6 +866,10 @@ func (e *engine) call(r *Request) {
 			_ = (RequestHandle{r: r, generation: generation}).Complete(syscall.EIO)
 		}
 	}()
+	// Allocate selective payloads off the queue thread, only while in flight.
+	if e.cfg.zeroCopy != nil && e.cfg.userCopy {
+		r.Data = make([]byte, r.Length)
+	}
 	if e.cfg.userCopy && r.Data != nil && r.Flags&FlagSharedMemory == 0 && (r.Op == OpWrite || r.Op == OpZoneAppend) {
 		if err := e.copyIn(r); err != nil {
 			r.Complete(err)
@@ -911,7 +922,7 @@ func (e *engine) copyOut(r *Request, n int) error {
 // beforeCommit runs on the completing goroutine, before the request is handed
 // back to the engine: a user-copy read's data goes to the kernel here.
 func (e *engine) beforeCommit(r *Request) {
-	if e.cfg.userCopy && r.result > 0 && r.Flags&FlagSharedMemory == 0 && (r.Op == OpRead || r.Op == OpReportZones) {
+	if e.cfg.userCopy && r.Data != nil && r.result > 0 && r.Flags&FlagSharedMemory == 0 && (r.Op == OpRead || r.Op == OpReportZones) {
 		if err := e.copyOut(r, int(r.result)); err != nil {
 			r.result = -Errno(err)
 		} else if r.Integrity != nil {

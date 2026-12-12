@@ -57,6 +57,12 @@ type Handler = queue.Handler
 // write and before the kernel sees completion.
 type ZeroCopyHandler = queue.ZeroCopyHandler
 
+// SelectiveCopyHandler can route individual reads and writes to HandleRequest
+// with a temporary buffer when EnableUserCopy and EnableZeroCopy are both set.
+// UseUserCopy runs on the queue thread. HandleRequest runs asynchronously and
+// owns completion, including FUA and write bookkeeping, for selected requests.
+type SelectiveCopyHandler = queue.SelectiveCopyHandler
+
 // HandlerFunc adapts a function to Handler.
 //
 // Deprecated: use RequestHandlerFunc for checked generation-bound values.
